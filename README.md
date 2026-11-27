@@ -1,8 +1,8 @@
 # CSCI 5502 Fantasy Football Prediction
 
-This README covers how to set up the project and build the cleaned datasets: raw extraction from ESPN, then cleaning and feature building, ending at `data/df_{SEASON}_final.csv`.
+This README covers how to set up the project and rebuild the modeling dataset, `data/df_main_final.csv`, from scratch. One script, `src/data_pipeline.py`, pulls the raw data from ESPN, cleans it, and merges every season into that file.
 
-> **A note on commands:** The examples below use `python3`, which works on macOS and Linux. **On Windows, use `python` or `py`.** Where other parts of a command differ by operating system, each version is shown separately. Forward slashes in paths (for example `src/Extrat_stats.py`) work in Windows PowerShell and Command Prompt too.
+> **A note on commands:** The examples below use `python3`, which works on macOS and Linux. **On Windows, use `python` or `py`.** Where other parts of a command differ by operating system, each version is shown separately. Forward slashes in paths (for example `src/data_pipeline.py`) work in Windows PowerShell and Command Prompt too.
 
 ## 1. Environment setup
 
@@ -36,68 +36,64 @@ pip install -r requirements.txt
 
 After the environment is activated, `python` points to the venv's interpreter on every OS.
 
-Packages the data steps rely on: `requests`, `pandas`, `numpy`, and `nflreadpy` (weather and stadium data).
+Packages the data steps rely on: `requests`, `pandas`, `numpy`, and `nflreadpy` (weather and stadium data). The modeling notebooks also need `xgboost`, `scikit-learn`, `statsmodels`, `matplotlib` and `seaborn`.
 
-## 2. Extract raw data from ESPN
+## 2. Build the dataset with `data_pipeline.py`
 
-Two scripts in `src/` pull data from ESPN's public API endpoints. No login or league ID is needed. **Run both from the repository root**, because they write to `./data` relative to the current directory.
+`src/data_pipeline.py` runs the whole data build in one command. For each season it:
 
-### 2a. Weekly fantasy points and ESPN projections
+1. **Extracts player game logs and season summaries** (`Extract_stats.py`), including the opponent defense rank.
+2. **Extracts weekly fantasy points and ESPN projections** (`Extract_fantasy_points.py`).
+3. **Cleans and builds features** (`clean_data()`, described in section 3).
+4. **Merges all seasons** into `data/df_main_final.csv` and writes its column list to `data/dicts/df_main_dictionary.csv`.
+5. **Deletes the intermediate raw files** (`player_weeks_*`, `player_gamelogs_*`, `player_summary_*`), so only the merged file is left.
+
+The data comes from ESPN's public API endpoints, so no login or league ID is needed.
+
+> **Run it from inside `src/`.** All the scripts read and write `../data`, relative to the current directory, so running them from anywhere else puts the files in the wrong place.
 
 **macOS / Linux**
 
 ```bash
-python3 src/Extract_fantasy_points.py
+cd src
+python3 data_pipeline.py
+cd ..
 ```
 
 **Windows (PowerShell or Command Prompt)**
 
 ```powershell
-python src/Extract_fantasy_points.py
+cd src
+python data_pipeline.py
+cd ..
 ```
 
-Output: `data/player_weeks_{SEASON}.csv`
-
-### 2b. Player game logs, season summaries, and opponent defense rank
-
-**macOS / Linux**
-
-```bash
-python3 src/Extract_stats.py
-```
-
-**Windows (PowerShell or Command Prompt)**
-
-```powershell
-python src/Extract_stats.py
-```
-
-Output: `data/player_gamelogs_{SEASON}.csv` and `data/player_summary_{SEASON}.csv`
+With no arguments it builds the seasons used in the project, `2024 2025 2026`. These are the seasons the notebooks expect: they train on 2024 and 2025 and test on 2026.
 
 ### Choosing seasons
 
-With no arguments, both scripts extract the seasons in their `SEASONS` list (`2024, 2025, 2026`). Both accept the same options; the arguments are identical on every OS, only `python3` vs `python` changes:
+`data_pipeline.py` accepts the options below. The arguments are the same on every OS; only `python3` vs `python` changes.
 
-| Command (macOS / Linux) | Command (Windows) | Seasons extracted |
+| Command (macOS / Linux) | Command (Windows) | Seasons built |
 |---|---|---|
-| `python3 src/<script>.py` | `python src/<script>.py` | Default `SEASONS` list |
-| `python3 src/<script>.py 2024 2026` | `python src/<script>.py 2024 2026` | The listed seasons |
-| `python3 src/<script>.py --season 2025` | `python src/<script>.py --season 2025` | One season (flag can repeat) |
-| `python3 src/<script>.py --start 2020 --end 2023` | `python src/<script>.py --start 2020 --end 2023` | Inclusive range |
-| `python3 src/<script>.py -h` | `python src/<script>.py -h` | Show help |
+| `python3 data_pipeline.py` | `python data_pipeline.py` | Default: 2024, 2025, 2026 |
+| `python3 data_pipeline.py 2024 2026` | `python data_pipeline.py 2024 2026` | The listed seasons |
+| `python3 data_pipeline.py --season 2025` | `python data_pipeline.py --season 2025` | One season (flag can repeat) |
+| `python3 data_pipeline.py --start 2020 --end 2023` | `python data_pipeline.py --start 2020 --end 2023` | Inclusive range |
+| `python3 data_pipeline.py -h` | `python data_pipeline.py -h` | Show help |
 
-Run both scripts for the same seasons, because the cleaning step needs all three files for each season.
+`df_main_final.csv` only contains the seasons from the latest run, and each run overwrites it. To reproduce the project's results, always build all three seasons together.
 
 ### Notes on in-progress seasons
 
-- **Weeks kept:** for a season still being played, the scripts keep every played week plus the **next** unplayed week. That week has opponent, home/away, and projection data but no actual stats yet. A finished season keeps weeks 1–18.
-- **Running mid-week:** if you run `Extrat_stats.py` while a week's games are still in progress, set `UPCOMING_WEEK_OVERRIDE` at the top of the script (for example `{2026: 10}`) to choose which week counts as upcoming. Turn off upcoming rows entirely with `ADD_UPCOMING_WEEK = False`.
-- **Runtime:** `Extrat_stats.py` makes one request per player (8 concurrent workers, with retries), so it takes a few minutes per season.
-- Each season only needs to be extracted once. Re-run the scripts to refresh the current season.
+- **Weeks kept:** for a season still being played (2026), the extract keeps every played week plus the **next** unplayed week. That week has opponent, home/away and projection data but no actual stats yet, and the notebooks use it to predict the upcoming week. A finished season keeps weeks 1–18.
+- **Running mid-week:** if games for a week are still in progress, set `UPCOMING_WEEK_OVERRIDE` at the top of `src/Extract_stats.py` (for example `{2026: 10}`) to choose which week counts as upcoming. Turn off upcoming rows entirely with `ADD_UPCOMING_WEEK = False`.
+- **Runtime:** `Extract_stats.py` makes one request per player (8 concurrent workers, with retries), so the pipeline takes a few minutes per season.
+- **Results will change:** ESPN updates the current season every week, so a fresh build includes more 2026 games than the committed data. The model metrics in the notebooks will move a little after you rebuild and retrain.
 
-## 3. Clean the data and build features
+## 3. What the cleaning step does
 
-Cleaning is done by `clean_data()` in `src/data_pipeline.py`. For each season it reads the three raw files from step 2 and:
+`clean_data()` in `src/data_pipeline.py` reads the three raw files for each season and:
 
 1. Filters weekly projections to players in the summary, and fills missing projected points with the player's median projection.
 2. Merges game logs with weekly fantasy points and projections.
@@ -106,62 +102,65 @@ Cleaning is done by `clean_data()` in `src/data_pipeline.py`. For each season it
    - missing outdoor wind is filled with the mean outdoor wind
 4. Maps `@`/`vs` to `away`/`home` and adds the stadium's city as `location`.
 5. Adds `team_pass_rank` and `team_rush_rank`. These use **prior weeks only**, so there is no leakage.
+6. Concatenates the seasons and writes `data/df_main_final.csv`.
 
-### Run it
+### Running the steps separately
 
-**Option A: notebook (any OS).** Open `notebooks/Data_cleaning_function.ipynb` in Jupyter or VS Code and run all cells. The main call is:
+To re-clean without downloading again, keep the raw files and call `clean_data` yourself. The raw files are deleted at the end of a full `data_pipeline.py` run, so first run the two extract scripts on their own, from `src/`. They accept the same season options as `data_pipeline.py`.
 
-```python
-cleaned = clean_data([2024, 2025, 2026])
-```
-
-**Option B: command line.** Run this from the repository root.
-
-macOS / Linux:
+**macOS / Linux**
 
 ```bash
 cd src
+python3 Extract_stats.py
+python3 Extract_fantasy_points.py
 python3 -c "from data_pipeline import clean_data; clean_data([2024, 2025, 2026])"
 cd ..
 ```
 
-Windows (PowerShell or Command Prompt):
+**Windows (PowerShell or Command Prompt)**
 
 ```powershell
 cd src
+python Extract_stats.py
+python Extract_fantasy_points.py
 python -c "from data_pipeline import clean_data; clean_data([2024, 2025, 2026])"
 cd ..
 ```
 
-By default `clean_data` looks for data in `../data` relative to the current directory, so it must be run from a folder one level below the repository root, such as `notebooks/` or `src/`. To run from anywhere else, pass the path yourself: `clean_data([2024], data_dir="path/to/data")`.
-
-### Arguments
-
-| Argument | Meaning |
+| `clean_data` argument | Meaning |
 |---|---|
 | `seasons` | An int or a list of ints, e.g. `2025` or `[2024, 2025, 2026]` |
-| `data_dir` | Folder holding the raw files (default `../data`) |
-| `write` | `True` (default) writes the CSVs below; `False` only returns the DataFrames |
+| `data_dir` | Folder holding the raw files (default `../data`, relative to the current directory) |
+| `write` | `True` (default) writes `df_main_final.csv` and its dictionary; `False` only returns the DataFrame |
 
-The function returns `{season: DataFrame}`.
+It returns the merged DataFrame for all requested seasons.
 
-## 4. Output: cleaned data
+## 4. Output
 
-After step 3, `data/` contains:
+After a full run, `data/` contains:
 
 ```
 data/
-├── player_weeks_{SEASON}.csv       # raw (step 2a)
-├── player_gamelogs_{SEASON}.csv    # raw (step 2b)
-├── player_summary_{SEASON}.csv     # raw (step 2b)
-├── df_{SEASON}_final.csv           # cleaned, one row per player per game
+├── df_main_final.csv           # all seasons, one row per player per game
 └── dicts/
-    ├── df_{SEASON}_dictionary.csv           # column list of the cleaned data
+    ├── df_main_dictionary.csv               # column list of df_main_final.csv
     ├── player_logs_{SEASON}_dictionary.csv  # column list of the raw game logs
     └── player_sum_{SEASON}_dictionary.csv   # column list of the raw summaries
 ```
 
-`df_{SEASON}_final.csv` is the cleaned dataset used by the analysis and modeling notebooks.
+`df_main_final.csv` is the file every analysis and modeling notebook loads.
+
+## 5. Reproduce the models
+
+The notebooks in `notebooks/` read `../data/df_main_final.csv`, so open them from that folder (Jupyter and VS Code do this by default). The modeling notebooks share one feature-building step, `model_input_features()` in `src/utils.py`. It creates the next-week target and context, the career, season and last-3-game averages, and the categorical columns, and it removes players who only appear in 2026.
+
+Run them in this order:
+
+1. `XGBOOST.ipynb`: trains the global model and saves `models/xgb_global.json` and the train/validation/test splits in `data/model_data/`.
+2. `XGBoost_cluster.ipynb`: trains the RB, QB + TE and WR + K models and saves them to `models/`.
+3. `MLR_baseline.ipynb`: the linear regression baseline. It reads the splits saved by `XGBOOST.ipynb`, so run that notebook first.
+4. `analysis.ipynb` and `test_global.ipynb`: load the saved models, compare them with ESPN projections, and predict upcoming weeks.
 
 ## Quick start
 
@@ -173,10 +172,8 @@ Run these from the repository root.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python3 src/Extract_fantasy_points.py
-python3 src/Extrat_stats.py
 cd src
-python3 -c "from data_pipeline import clean_data; clean_data([2024, 2025, 2026])"
+python3 data_pipeline.py
 cd ..
 ```
 
@@ -186,10 +183,8 @@ cd ..
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python src/Extract_fantasy_points.py
-python src/Extrat_stats.py
 cd src
-python -c "from data_pipeline import clean_data; clean_data([2024, 2025, 2026])"
+python data_pipeline.py
 cd ..
 ```
 
@@ -199,9 +194,9 @@ cd ..
 py -m venv .venv
 .venv\Scripts\activate.bat
 pip install -r requirements.txt
-python src/Extract_fantasy_points.py
-python src/Extrat_stats.py
 cd src
-python -c "from data_pipeline import clean_data; clean_data([2024, 2025, 2026])"
+python data_pipeline.py
 cd ..
 ```
+
+Then run the notebooks as described in section 5.

@@ -327,13 +327,13 @@ def run_season(season):
                 upcoming["opp_def_rank"] = upcoming["opponent"].map(ranks)
                 gamelogs = pd.concat([gamelogs, upcoming], ignore_index=True)
 
-    DATA_DIR.mkdir(exist_ok=True)
-    gamelogs.to_csv(gamelog_file(season), index=False)
-    summary.to_csv(summary_file(season), index=False)
-    print(f"Saved {n_played} played games + {len(gamelogs) - n_played} upcoming rows "
-          f"to {gamelog_file(season)}")
-    print(f"Saved {len(summary)} player summaries to {summary_file(season)}")
-
+    # DATA_DIR.mkdir(exist_ok=True)
+    # gamelogs.to_csv(gamelog_file(season), index=False)
+    # summary.to_csv(summary_file(season), index=False)
+    # print(f"Saved {n_played} played games + {len(gamelogs) - n_played} upcoming rows "
+    #       f"to {gamelog_file(season)}")
+    # print(f"Saved {len(summary)} player summaries to {summary_file(season)}")
+    return gamelogs, summary
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
@@ -361,8 +361,15 @@ def parse_args(argv=None):
 
 def main(seasons):
     print(f"Extracting seasons: {', '.join(map(str, seasons))}")
+    gl_list = []
+    sum_list = []
     for season in seasons:
-        run_season(season)
+        plyr_log, plyr_sum = run_season(season)
+        gl_list.append(plyr_log)
+        sum_list.append(plyr_sum)
+    gamelog = pd.concat(gl_list)
+    summary = pd.concat(sum_list)
+    return gamelog, summary
 
 
 if __name__ == "__main__":

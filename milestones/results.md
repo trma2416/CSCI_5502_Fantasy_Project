@@ -1,6 +1,6 @@
 # Results
 
-This section reports how the saved models perform on the held-out 2026 season, compares them with ESPN's projections and with simple baselines, and lists the figures and tables that support each claim. Unless noted, every number comes from `notebooks/analysis.ipynb`. Blocks 10–12 hold the matched test set and the overall comparison, and Block 13 holds the breakdowns, baselines, bootstrap intervals and saved figures.
+This section reports how the saved models perform on the held-out 2026 season, compares them with ESPN's projections and with simple baselines, and lists the figures and tables that support each claim. Unless noted, every number comes from `notebooks/analysis.ipynb`. Blocks 10–12 hold the matched test set and the overall comparison, and Block 13 holds the breakdowns, baselines, bootstrap intervals, paired t-tests and saved figures.
 
 ---
 
@@ -54,6 +54,22 @@ A single test season gives one number per predictor. To check whether the gaps a
 
 - **ESPN beats the global model, and the global model beats the cluster models.** Both intervals exclude zero.
 - **The global model's lead over the season average is not statistically reliable.** The interval includes zero. The model improves R² over the naive baseline (0.439 vs 0.349) and RMSE (6.03 vs 6.49), so it reduces large errors. On typical absolute error, however, it is not clearly better than the player's own season average.
+
+Block 13d also runs **two-sided paired t-tests** on the same comparisons at a significance level of α = 0.05 (H₀: the mean difference in absolute error is 0). The game-level test pairs the two predictors' absolute errors on each of the 3,028 player-games, which treats games as independent. The player-level test pairs each player's MAE under the two predictors (482 pairs), which accounts for a player's games being correlated, as the bootstrap does.
+
+We reject H₀ when |t| exceeds the two-sided critical value t<sub>α/2, n−1</sub>. That value is **1.961** at the game level (df = 3,027) and **1.965** at the player level (df = 481).
+
+**Table 2b. Paired t-tests on absolute error (α = 0.05, two-sided).**
+
+| Comparison | Game-level t | Game t<sub>crit</sub> | Game-level p | Player-level t | Player t<sub>crit</sub> | Player-level p | Reject H₀? |
+|---|---|---|---|---|---|---|---|
+| Global XGBoost − ESPN | 8.17 | ±1.961 | < 0.001 | 6.43 | ±1.965 | < 0.001 | Yes |
+| Cluster XGBoost − Global XGBoost | 9.77 | ±1.961 | < 0.001 | 6.93 | ±1.965 | < 0.001 | Yes |
+| Global XGBoost − Season average | −1.50 | ±1.961 | 0.135 | 0.81 | ±1.965 | 0.421 | No |
+
+- For the first two comparisons, |t| is three to five times the critical value. For the season-average comparison, |t| is below the critical value at both levels.
+- The t-tests agree with the bootstrap intervals. ESPN's lead over the global model and the global model's lead over the cluster models are significant at both levels (p < 0.001), so we reject H₀ for both.
+- We fail to reject H₀ for the global model vs. the season average at either level (p = 0.135 and p = 0.421). The sign also flips between the two tests. Weighted by games, the model has slightly lower error, but averaged across players with each player counted equally, it has slightly higher error. This difference cannot be distinguished from zero.
 
 ### 1.4 Stability across weeks
 
@@ -228,7 +244,7 @@ This is the expected behavior of a squared-error model on a noisy, right-skewed 
 | # | Item | File / location | What it shows |
 |---|---|---|---|
 | Table 1 | Overall performance | `analysis.ipynb` Blocks 12, 13a | ESPN > Global > naive baselines > Cluster on MAE |
-| Table 2 | Bootstrap CIs | `analysis.ipynb` Block 13d | Global–ESPN and Cluster–Global gaps are reliable; Global–season-average gap is not |
+| Tables 2, 2b | Bootstrap CIs and paired t-tests | `analysis.ipynb` Block 13d | Global–ESPN and Cluster–Global gaps are significant (\|t\| ≥ 6.4 > t<sub>crit</sub> ≈ 1.96, p < 0.001); Global–season-average gap is not (\|t\| ≤ 1.50, p ≥ 0.13) |
 | Table 3 / Fig. 1 | MAE by week | `figures/results_mae_by_week.png`, Block 13c | Rankings hold in every week; model's edge over naive is early-season |
 | Tables 4–6 / Fig. 2 | By-position MAE, R², win rates | `figures/results_mae_by_position.png`, Block 13b | Global beats Cluster except K; QB hardest; K unpredictable |
 | Fig. 3 | Global SHAP importance | `figures/shap_top_features_global.png` | Player identity and past scoring dominate |
@@ -242,9 +258,9 @@ This is the expected behavior of a squared-error model on a noisy, right-skewed 
 ## 4. Summary and Limitations
 
 **Summary.**
-1. **ESPN remains the best predictor** (MAE 4.03 vs 4.39 for our best model). The gap is reliable (95% CI 0.26–0.46 points), and ESPN wins in every week and at every position except kicker.
-2. **One global model is better than position-group models** (MAE gap 0.26, CI 0.19–0.33). Grouping positions by how they respond to game context did not help, consistent with the weak context effects found before modeling.
-3. **Most of the model's skill comes from the player's own history.** It reduces large errors compared with the season-average baseline (R² 0.44 vs 0.35), but its MAE advantage over that baseline is not statistically reliable.
+1. **ESPN remains the best predictor** (MAE 4.03 vs 4.39 for our best model). The gap is reliable (95% CI 0.26–0.46 points; paired t-test p < 0.001), and ESPN wins in every week and at every position except kicker.
+2. **One global model is better than position-group models** (MAE gap 0.26, CI 0.19–0.33; paired t-test p < 0.001). Grouping positions by how they respond to game context did not help, consistent with the weak context effects found before modeling.
+3. **Most of the model's skill comes from the player's own history.** It reduces large errors compared with the season-average baseline (R² 0.44 vs 0.35), but its MAE advantage over that baseline is not statistically significant (bootstrap CI includes 0; paired t-test p = 0.135 by game, 0.421 by player).
 4. **The models under-predict boom games.** Predictions are calibrated on average but much narrower than actual scores, and the 4% of games with 25+ points have errors of about 15 points.
 
 **Limitations.**

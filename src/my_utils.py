@@ -58,80 +58,117 @@ def get_results(df, x_test, y_test, model) -> pd.DataFrame:
 
 
 def model_input_features(df):
-    df = df.drop(columns=["Unnamed: 0","pro_team_id", "season_type"], errors="ignore")
-    #Sort chronologically by player (required before the expanding/rolling features below)
-    df = df.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
+    """Build next-week target and features for each player-game row."""
+    df = df.drop(columns=["Unnamed: 0", "pro_team_id", "season_type"], errors="ignore")
 
-    #Create target (Next week's fantasy score) and next week's context via shift(-1)
-    #group by player AND season so a season's last game doesn't take next season's week 1 as its target
-    g = df.groupby(['player_id', 'season'])
-    df['target_next_week_fantasy'] = g['fantasy_points'].shift(-1)
-    df['next_week_opponent'] = g['opponent'].shift(-1)
-    df['next_week_atVs'] = g['atVs'].shift(-1)
-    df['next_week_projected'] = g['projected_points'].shift(-1)   # ESPN's projection for the game being predicted (baseline only)
-    for col in ['roof', 'surface', 'temp', 'wind', 'location']:
-        df[f'next_week_{col}'] = g[col].shift(-1)
-    #Compute cumulative career and season-to-date stats up to current row (Week N)
-    stats_to_accumulate = [
-        'fantasy_points', 'receptions', 'receivingTargets', 'receivingYards', 
-        'receivingTouchdowns', 'rushingAttempts', 'rushingYards', 'rushingTouchdowns',
-        'completions', 'passingAttempts', 'passingYards', 'passingTouchdowns', 
-        'interceptions', 'fumblesLost'
+    # order each player's games in time so shifts and running averages only look backward
+    df = df.sort_values(["player_id", "season", "week"]).reset_index(drop=True)
+    by_season = df.groupby(["player_id", "season"])
+    by_career = df.groupby("player_id")
+
+    # target and next game's context (grouped by season so week 18 doesn't pull next year's week 1)
+    df["target_next_week_fantasy"] = by_season["fantasy_points"].shift(-1)
+    df["next_week_projected"] = by_season["projected_points"].shift(-1)  # ESPN baseline only, not a feature
+    for col in ["opponent", "atVs", "roof", "surface", "temp", "wind", "location"]:
+        df[f"next_week_{col}"] = by_season[col].shift(-1)
+
+    # career and season-to-date averages up to and including this week
+    stats = [
+        "fantasy_points", "receptions", "receivingTargets", "receivingYards",
+        "receivingTouchdowns", "rushingAttempts", "rushingYards", "rushingTouchdowns",
+        "completions", "passingAttempts", "passingYards", "passingTouchdowns",
+        "interceptions", "fumblesLost",
     ]
+    expanding_mean = lambda s: s.expanding().mean()
+    for col in stats:
+        df[f"{col}_cum_career_avg"] = by_career[col].transform(expanding_mean)
+        df[f"{col}_season_avg"] = by_season[col].transform(expanding_mean)
 
-    for col in stats_to_accumulate:
-        # 1. Career cumulative mean (df is sorted by player_id, so .values lines up with the rows)
-        df[f'{col}_cum_career_avg'] = (
-            df.groupby('player_id')[col]
-            .expanding()
-            .mean()
-            .values
-        )
-        
-        # 2. Season-to-date cumulative mean
-        df[f'{col}_season_avg'] = (
-            df.groupby(['player_id', 'season'])[col]
-            .expanding()
-            .mean()
-            .values
-        )
+    # last-3-game averages for usage stats
+    for col in ["fantasy_points", "receivingTargets", "rushingAttempts", "passingAttempts"]:
+        df[f"{col}_last3"] = by_season[col].transform(lambda s: s.rolling(3, min_periods=1).mean())
 
-    for col in ['fantasy_points', 'receivingTargets', 'rushingAttempts', 'passingAttempts']:
-        df[f'{col}_last3'] = (
-            df.groupby(['player_id', 'season'])[col]
-            .transform(lambda s: s.rolling(3, min_periods=1).mean()))
+    # categoricals (cast on the full frame so train/val/test share the same categories)
+    for col in ["player", "position", "next_week_opponent", "next_week_atVs",
+                "next_week_surface", "next_week_roof", "next_week_location"]:
+        df[col] = df[col].astype("category")
 
-    ## encode categorical columns (same as the global model; cast on the full frame so every group shares one vocabulary)
-    categorical_cols = ['player','position', 'next_week_opponent', 'next_week_atVs', 'next_week_surface',
-                        'next_week_roof', 'next_week_location']
-    for col in categorical_cols:
-        df[col] = df[col].astype('category')
-
-    target = 'target_next_week_fantasy'
-
-    ## same excluded columns as the global model
-    irrelevant_columns = [
-        'Unnamed: 0', 'player_id', 'team', 'opponent', 'date',
-        'eventId', 'game_id', 'gameday', 'gametime', 'stadium', 'result',
-        'score', 'fantasy_points', 'target_next_week_fantasy', 'espn',
-        '_set', 'season',
-        'med_proj_pts',
-        'projected_points',
-        'atVs', 'roof', 'surface', 'temp', 'wind', 'location',
-        'opp_def_rank', 'team_pass_rank', 'team_rush_rank', 'next_week_projected' 
-    ]
-    relevant_columns = [col for col in df.columns if col not in irrelevant_columns]
-    irrelevant = [col for col in df.columns if col not in relevant_columns]
-
-    #remove invalid players that model does not see
-    valid_players = df[df["season"] != 2026]["player"].unique().tolist()
-    
-    df = df.loc[df["player"].isin(valid_players)]
-
-    return df
+    # keep only players the model sees before 2026
+    seen_players = df.loc[df["season"] != 2026, "player"].unique()
+    return df[df["player"].isin(seen_players)]
 
 def split(d):
     train = d[(d['season'] == 2024) | ((d['season'] == 2025) & (d['week'] < 10))]
     val = d[(d['season'] == 2025) & (d['week'].between(10, 18))]
     test = d[(d['season'] == 2026) & (d['week'] < 11)]
     return train, val, test
+
+TARGET = "target_next_week_fantasy"
+
+# columns the model shouldn't see: ids, raw text, this week's results (leak the target), and the ESPN baseline
+IRRELEVANT = [
+    "player_id", "team", "opponent", "date", "eventId", "game_id", "gameday", "gametime",
+    "stadium", "result", "score", "fantasy_points", TARGET, "espn", "_set", "season",
+    "med_proj_pts", "projected_points", "atVs", "roof", "surface", "temp", "wind", "location",
+    "opp_def_rank", "team_pass_rank", "team_rush_rank", "next_week_projected",
+]
+
+# redundant columns found in the MLR collinearity check, keeping one main stat per group
+COLLINEAR_DROP = [
+    # kicking: totalKickingPoints already sums these
+    "fieldGoalsMade1_19", "fieldGoalAttempts1_19", "fieldGoalsMade20_29", "fieldGoalAttempts20_29",
+    "fieldGoalsMade30_39", "fieldGoalAttempts30_39", "fieldGoalsMade40_49", "fieldGoalAttempts40_49",
+    "fieldGoalsMade50", "fieldGoalAttempts50", "fieldGoalsMade", "fieldGoalAttempts",
+    "extraPointsMade", "extraPointAttempts", "longFieldGoalMade", "fieldGoalsMadeYardsAverage",
+    # passing: keep yards, touchdowns, interceptions
+    "completions", "passingAttempts", "completionPct", "yardsPerPassAttempt", "longPassing", "QBRating", "adjQBR",
+    "completions_season_avg", "passingAttempts_season_avg", "passingAttempts_last3",
+    # receiving: targets track receptions
+    "receptions", "receptions_season_avg", "yardsPerReception", "longReception",
+    # rushing: per-carry and long runs track yards
+    "yardsPerRushAttempt", "longRushing",
+    # defensive / special teams stats offensive players barely record
+    "fumblesForced", "kicksBlocked",
+]
+
+# features each per-position model uses: shared context plus only the stats that score for that position
+# (player is left out: too few games per player within a position, so it overfits)
+_shared = ["week", "fantasy_points_season_avg", "fantasy_points_last3", "next_week_opponent", "next_week_atVs",
+           "next_week_roof", "next_week_surface", "next_week_temp", "next_week_wind", "next_week_location"]
+_passing = ["passingYards", "passingTouchdowns", "interceptions", "sacks",
+            "passingYards_season_avg", "passingTouchdowns_season_avg", "interceptions_season_avg"]
+_rushing = ["rushingAttempts", "rushingYards", "rushingTouchdowns", "rushingAttempts_season_avg",
+            "rushingYards_season_avg", "rushingTouchdowns_season_avg", "rushingAttempts_last3"]
+_receiving = ["receivingTargets", "receivingYards", "receivingTouchdowns", "receivingTargets_season_avg",
+              "receivingYards_season_avg", "receivingTouchdowns_season_avg", "receivingTargets_last3"]
+_fumbles = ["fumbles", "fumblesLost", "fumblesLost_season_avg"]
+POSITION_COLS = {
+    "QB": _shared + _passing + _rushing + _fumbles,
+    "RB": _shared + _rushing + _receiving + _fumbles,
+    "WR": _shared + _receiving + _rushing + _fumbles,
+    "TE": _shared + _receiving + _fumbles,
+    "K":  _shared + ["fieldGoalPct", "totalKickingPoints"],
+}
+
+
+def prepare_model_data(df, drop_collinear=True):
+    """Features, split, fill and drop steps shared by the MLR and XGBoost notebooks.
+    Returns X_train, y_train, X_val, y_val, X_test, y_test."""
+    df = model_input_features(df)
+    train, val, test = split(df)
+    X_train, y_train = get_data(train, IRRELEVANT, TARGET)
+    X_val, y_val = get_data(val, IRRELEVANT, TARGET)
+    X_test, y_test = get_data(test, IRRELEVANT, TARGET)
+
+    # columns empty in training carry no signal; optionally drop the collinear ones too
+    drop = X_train.columns[X_train.isna().all()].tolist() + (COLLINEAR_DROP if drop_collinear else [])
+    drop += [c for c in X_train.columns if c.endswith("_cum_career_avg")] if drop_collinear else []
+
+    # remaining numeric gaps are stats a position doesn't record (e.g. a WR's passing yards), so 0
+    Xs = []
+    for X in (X_train, X_val, X_test):
+        X = X.drop(columns=drop, errors="ignore")
+        num = X.select_dtypes("number").columns
+        X[num] = X[num].fillna(0)
+        Xs.append(X)
+    return Xs[0], y_train, Xs[1], y_val, Xs[2], y_test

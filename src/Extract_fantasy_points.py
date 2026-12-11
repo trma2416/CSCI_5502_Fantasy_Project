@@ -69,6 +69,7 @@ def fetch_seasons(seasons):
                         pts[s["statSourceId"]] = s.get("appliedTotal")
                 if pts:
                     rows.append({
+                        "season": season,
                         "player_id": p.get("id"),
                         "player": p.get("fullName"),
                         "position": POSITIONS.get(p.get("defaultPositionId"), p.get("defaultPositionId")),

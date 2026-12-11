@@ -172,3 +172,40 @@ def prepare_model_data(df, drop_collinear=True):
         X[num] = X[num].fillna(0)
         Xs.append(X)
     return Xs[0], y_train, Xs[1], y_val, Xs[2], y_test
+
+
+def paired_bootstrap_ci(y, pred_a, pred_b, groups, n_boot=5000, alpha=0.05, seed=12):
+    """Confidence intervals and two-sided p-values for MAE(a) - MAE(b) and RMSE(a) - RMSE(b) on the same rows.
+    Resamples whole groups (players) since a player's games are related to each other.
+    Negative differences mean model a has lower error."""
+    d = pd.DataFrame({"g": np.asarray(groups),
+                      "abs_a": np.abs(np.asarray(y) - pred_a), "abs_b": np.abs(np.asarray(y) - pred_b)})
+    d["sq_a"], d["sq_b"] = d["abs_a"] ** 2, d["abs_b"] ** 2
+
+    # per-player totals, so each resample is just a weighted sum over players
+    per = d.groupby("g").agg(n=("abs_a", "size"), abs_a=("abs_a", "sum"), abs_b=("abs_b", "sum"),
+                             sq_a=("sq_a", "sum"), sq_b=("sq_b", "sum"))
+    rng = np.random.default_rng(seed)
+    # how many times each player is drawn in each resample
+    counts = rng.multinomial(len(per), np.full(len(per), 1 / len(per)), size=n_boot)
+
+    totals = {c: counts @ per[c].to_numpy() for c in per.columns}
+    mae_diff = (totals["abs_a"] - totals["abs_b"]) / totals["n"]
+    rmse_diff = np.sqrt(totals["sq_a"] / totals["n"]) - np.sqrt(totals["sq_b"] / totals["n"])
+
+    # observed differences
+    obs_mae = d["abs_a"].mean() - d["abs_b"].mean()
+    obs_rmse = np.sqrt(d["sq_a"].mean()) - np.sqrt(d["sq_b"].mean())
+
+    # two-sided test of H0: no difference in error. Shifting the bootstrap differences to center on 0
+    # shows how often a gap this large shows up by chance alone
+    p_value = lambda boot, obs: np.mean(np.abs(boot - obs) >= np.abs(obs))
+
+    q = [100 * alpha / 2, 100 * (1 - alpha / 2)]
+    out = pd.DataFrame({"difference": [obs_mae, obs_rmse],
+                        "ci_low": [np.percentile(mae_diff, q[0]), np.percentile(rmse_diff, q[0])],
+                        "ci_high": [np.percentile(mae_diff, q[1]), np.percentile(rmse_diff, q[1])],
+                        "p_value": [p_value(mae_diff, obs_mae), p_value(rmse_diff, obs_rmse)]},
+                       index=["MAE", "RMSE"])
+    out["reject_H0"] = out["p_value"] < alpha
+    return out

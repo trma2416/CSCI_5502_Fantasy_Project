@@ -1,3 +1,5 @@
 cache/
 prompt.txt
 *.csv
+# python bytecode
+__pycache__/

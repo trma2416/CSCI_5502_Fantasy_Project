@@ -57,8 +57,9 @@ def get_results(df, x_test, y_test, model) -> pd.DataFrame:
     return cmp
 
 
-def model_input_features(df):
-    """Build next-week target and features for each player-game row."""
+def model_input_features(df, drop_new_players=True):
+    """Build next-week target and features for each player-game row.
+    drop_new_players=False keeps players who only appear in 2026 (e.g. rookies), for prediction only."""
     df = df.drop(columns=["Unnamed: 0", "pro_team_id", "season_type"], errors="ignore")
 
     # order each player's games in time so shifts and running averages only look backward
@@ -94,6 +95,8 @@ def model_input_features(df):
         df[col] = df[col].astype("category")
 
     # keep only players the model sees before 2026
+    if not drop_new_players:
+        return df
     seen_players = df.loc[df["season"] != 2026, "player"].unique()
     return df[df["player"].isin(seen_players)]
 
